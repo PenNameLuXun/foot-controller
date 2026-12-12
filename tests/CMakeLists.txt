@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.22)
+project(foot_controller_tests LANGUAGES C)
+
+enable_testing()
+add_executable(attitude_tests attitude_test.c ../firmware/attitude/attitude.c)
+target_compile_features(attitude_tests PRIVATE c_std_11)
+target_include_directories(attitude_tests PRIVATE ../firmware/attitude ../firmware/config)
+if(NOT MSVC)
+    target_link_libraries(attitude_tests PRIVATE m)
+endif()
+add_test(NAME attitude COMMAND attitude_tests)
+
+add_executable(movement_tests movement_test.c ../firmware/control/movement.c ../firmware/config/profile.c)
+target_compile_features(movement_tests PRIVATE c_std_11)
+target_include_directories(movement_tests PRIVATE ../firmware ../firmware/config ../shared)
+if(NOT MSVC)
+    target_link_libraries(movement_tests PRIVATE m)
+endif()
+add_test(NAME movement COMMAND movement_tests)
+
+add_executable(config_store_tests config_store_test.c ../firmware/config/config_store.c
+    ../firmware/config/profile.c)
+target_compile_features(config_store_tests PRIVATE c_std_11)
+target_include_directories(config_store_tests PRIVATE flash_mock ../firmware/config ../shared)
+add_test(NAME config_store COMMAND config_store_tests)
