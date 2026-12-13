@@ -28,7 +28,8 @@ static int request(hid_device *device, uint8_t response[FOOT_REPORT_LEN], uint8_
     report[FOOT_R_SEQUENCE] = (uint8_t)(response[FOOT_R_SEQUENCE] % 255 + 1);
     report[FOOT_R_FLAGS] = flags;
     if (profile != NULL) {
-        foot_profile_encode(profile, report + FOOT_R_CONFIG);
+        report[FOOT_R_CAPABILITIES] = FOOT_CAP_SENSOR_SHAPE;
+        foot_profile_to_report(profile, report);
     }
     if (hid_send_feature_report(device, report, sizeof(report)) != sizeof(report)) return 0;
     for (int i = 0; i < 40; ++i) {
@@ -40,6 +41,15 @@ static int request(hid_device *device, uint8_t response[FOOT_REPORT_LEN], uint8_
         pause_poll();
     }
     return 0;
+}
+
+static int matches_profile(const uint8_t report[FOOT_REPORT_LEN], const FootProfile *expected)
+{
+    FootProfile received = foot_profile_from_report(report);
+    uint8_t a[FOOT_CONFIG_LEN], b[FOOT_CONFIG_LEN];
+    foot_profile_encode(&received, a);
+    foot_profile_encode(expected, b);
+    return memcmp(a, b, sizeof(a)) == 0;
 }
 
 int main(int argc, char **argv)
@@ -62,7 +72,7 @@ int main(int argc, char **argv)
 
     uint8_t report[FOOT_REPORT_LEN] = { 0 };
     int ok = receive(handle, report);
-    FootProfile profile = foot_profile_decode(report + FOOT_R_CONFIG);
+    FootProfile profile = foot_profile_from_report(report);
     ok = ok && foot_profile_valid(&profile);
     if (ok) {
         uint32_t tick = foot_read32(report + FOOT_R_TICK);
@@ -73,6 +83,12 @@ int main(int argc, char **argv)
                (int16_t)foot_read16(report + FOOT_R_ROLL) / 100.0,
                (int16_t)foot_read16(report + FOOT_R_ACCEL + 4),
                (int16_t)foot_read16(report + FOOT_R_GYRO + 4), report[FOOT_R_FLAGS]);
+        if (report[FOOT_R_CAPABILITIES] & FOOT_CAP_SENSOR_POSITION) {
+            const FootSensorPosition position = profile.sensor_position;
+            printf("Sensor position: shape=%u forward=%d%% left=%d%% half-extents=%u/%u mm\n",
+                   (unsigned)position.shape, position.forward_percent, position.left_percent,
+                   (unsigned)position.forward_radius_mm, (unsigned)position.left_radius_mm);
+        }
     }
     if (ok && argc == 2 && strcmp(argv[1], "--exercise") == 0) {
         const uint8_t original_monitor = report[FOOT_R_FLAGS] & FOOT_STATUS_MONITOR;
@@ -88,9 +104,15 @@ int main(int argc, char **argv)
             for (uint8_t turn = 1; turn <= 3 && ok; ++turn) {
                 changed.rotation = turn;
                 ok = request(handle, report, FOOT_CMD_APPLY, &changed, 0) &&
-                     foot_profile_decode(report + FOOT_R_CONFIG).rotation == turn;
+                     foot_profile_from_report(report).rotation == turn;
             }
             if (ok) puts("Rotation settings 90/180/270 verified.");
+        }
+        if (ok && (report[FOOT_R_CAPABILITIES] & FOOT_CAP_SENSOR_SHAPE)) {
+            changed.sensor_position = (FootSensorPosition){ -100, 100, FOOT_SHAPE_RECTANGLE, 83, 28 };
+            ok = request(handle, report, FOOT_CMD_APPLY, &changed, 0) &&
+                 matches_profile(report, &changed);
+            if (ok) puts("Rectangular corner and both half-extents verified.");
         }
         if (ok) {
             changed.output_enabled = false;
@@ -104,9 +126,7 @@ int main(int argc, char **argv)
             if (ok) puts("Keyboard disable and enable verified while monitoring.");
         }
         int restored = request(handle, report, FOOT_CMD_APPLY, &profile, 0) &&
-                       foot_read16(report + FOOT_R_CONFIG) == profile.engage &&
-                       foot_profile_decode(report + FOOT_R_CONFIG).output_enabled == profile.output_enabled &&
-                       foot_profile_decode(report + FOOT_R_CONFIG).rotation == profile.rotation;
+                       matches_profile(report, &profile);
         int mode_restored = request(handle, report, FOOT_CMD_MONITOR, NULL, original_monitor) &&
                             (report[FOOT_R_FLAGS] & FOOT_STATUS_MONITOR) == original_monitor;
         ok = ok && restored && mode_restored;

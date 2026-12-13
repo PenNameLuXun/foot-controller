@@ -61,6 +61,12 @@ static uint8_t sequence;
 static uint8_t command;
 static uint8_t command_status;
 
+static void set_sensor_position(FootSensorPosition position)
+{
+    attitude_set_sensor_offset(&attitude, position.forward_percent * position.forward_radius_mm * 0.00001f,
+                               position.left_percent * position.left_radius_mm * 0.00001f);
+}
+
 static void reset_attitude(void)
 {
     const FootProfile *p = &config.profile;
@@ -70,6 +76,7 @@ static void reset_attitude(void)
         .reverse_pitch = (p->inversion & 1) != 0,
         .reverse_roll = (p->inversion & 2) != 0,
     });
+    set_sensor_position(p->sensor_position);
     if (config.zero[0] || config.zero[1] || config.zero[2]) {
         attitude_restore_reference(&attitude, config.zero);
     } else if (FOOT_CAPTURE_LEVEL_AT_BOOT) {
@@ -87,7 +94,7 @@ static void publish_config(DiagState state, const MpuSample *sample, AttitudeRea
     report[FOOT_R_SEQUENCE] = sequence;
     report[FOOT_R_STATUS] = command_status;
     report[FOOT_R_ACK_COMMAND] = command;
-    report[FOOT_R_CAPABILITIES] = FOOT_CAP_ROTATION;
+    report[FOOT_R_CAPABILITIES] = FOOT_CAP_ROTATION | FOOT_CAP_SENSOR_POSITION | FOOT_CAP_SENSOR_SHAPE;
     report[FOOT_R_FLAGS] =
         (angles.status == ATTITUDE_READY ? FOOT_STATUS_READY : 0) |
         (angles.status == ATTITUDE_CALIBRATING ? FOOT_STATUS_CALIBRATING : 0) |
@@ -108,7 +115,7 @@ static void publish_config(DiagState state, const MpuSample *sample, AttitudeRea
             foot_write16(report + FOOT_R_GYRO + 2 * i, (uint16_t)sample->gyro[i]);
         }
     }
-    foot_profile_encode(&config.profile, report + FOOT_R_CONFIG);
+    foot_profile_to_report(&config.profile, report);
     config_usb_publish(report);
 }
 
@@ -144,7 +151,11 @@ static void process_configuration(void)
 
     switch (command) {
     case FOOT_CMD_APPLY: {
-        FootProfile next = foot_profile_decode(report + FOOT_R_CONFIG);
+        FootProfile next = foot_profile_from_report(report);
+        if (!(report[FOOT_R_CAPABILITIES] & FOOT_CAP_SENSOR_SHAPE) &&
+            !foot_position_legacy_compatible(config.profile.sensor_position)) {
+            next.sensor_position = config.profile.sensor_position;
+        }
         if (!foot_profile_valid(&next)) {
             command_status = FOOT_RESULT_BAD_CONFIG;
             break;
@@ -159,6 +170,7 @@ static void process_configuration(void)
             attitude.config.alpha = next.alpha * 0.0001f;
             attitude.config.reverse_pitch = (next.inversion & 1) != 0;
             attitude.config.reverse_roll = (next.inversion & 2) != 0;
+            set_sensor_position(next.sensor_position);
         }
         movement = (Movement){ 0 };
         break;

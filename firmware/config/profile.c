@@ -24,6 +24,17 @@ bool foot_profile_valid(const FootProfile *p)
         p->alpha > 9995 || p->hysteresis > 1500 || p->inversion > 3 || p->rotation > 3) {
         return false;
     }
+    const FootSensorPosition position = p->sensor_position;
+    const int x = position.forward_percent, y = position.left_percent;
+    const int forward = position.forward_radius_mm, left = position.left_radius_mm;
+    if (position.shape > FOOT_SHAPE_RECTANGLE || abs(x) > 100 || abs(y) > 100 ||
+        (position.shape != FOOT_SHAPE_RECTANGLE && x * x + y * y > 10000) ||
+        (position.shape == FOOT_SHAPE_CIRCLE && forward != left) ||
+        ((x || y || forward || left || position.shape) &&
+         (forward < FOOT_POSITION_MIN_RADIUS_MM || forward > FOOT_POSITION_MAX_RADIUS_MM ||
+          left < FOOT_POSITION_MIN_RADIUS_MM || left > FOOT_POSITION_MAX_RADIUS_MM))) {
+        return false;
+    }
     int determinant = 1;
     for (unsigned i = 0; i < 3; ++i) {
         int axis = abs(p->axes[i]);
@@ -59,6 +70,14 @@ bool foot_profile_valid(const FootProfile *p)
     return true;
 }
 
+bool foot_position_legacy_compatible(FootSensorPosition position)
+{
+    const unsigned radius = position.forward_radius_mm;
+    return position.shape == FOOT_SHAPE_CIRCLE && radius == position.left_radius_mm &&
+        (radius == 0 || (radius >= FOOT_POSITION_MIN_DIAMETER_CM * 5 &&
+         radius <= FOOT_POSITION_MAX_DIAMETER_CM * 5 && radius % 5 == 0));
+}
+
 FootProfile foot_profile_decode(const uint8_t bytes[FOOT_CONFIG_LEN])
 {
     FootProfile p = {
@@ -70,7 +89,14 @@ FootProfile foot_profile_decode(const uint8_t bytes[FOOT_CONFIG_LEN])
         .inversion = bytes[11],
         .output_enabled = (bytes[16] & 1) != 0,
         .rotation = bytes[17],
+        .sensor_position = { .forward_percent = (int8_t)bytes[18], .left_percent = (int8_t)bytes[19],
+            .forward_radius_mm = bytes[20] * 5, .left_radius_mm = bytes[20] * 5 },
     };
+    if (bytes[21]) {
+        p.sensor_position = (FootSensorPosition){ .shape = bytes[21] - 1,
+            .forward_percent = (int8_t)bytes[22], .left_percent = (int8_t)bytes[23],
+            .forward_radius_mm = foot_read16(bytes + 24), .left_radius_mm = foot_read16(bytes + 26) };
+    }
     memcpy(p.keys, bytes + 12, sizeof(p.keys));
     return p;
 }
@@ -89,4 +115,35 @@ void foot_profile_encode(const FootProfile *p, uint8_t bytes[FOOT_CONFIG_LEN])
     memcpy(bytes + 12, p->keys, sizeof(p->keys));
     bytes[16] = p->output_enabled ? 1 : 0;
     bytes[17] = p->rotation;
+    const FootSensorPosition position = p->sensor_position;
+    if (foot_position_legacy_compatible(position)) {
+        bytes[18] = (uint8_t)position.forward_percent;
+        bytes[19] = (uint8_t)position.left_percent;
+        bytes[20] = position.forward_radius_mm / 5;
+    } else {
+        bytes[21] = position.shape + 1;
+        bytes[22] = (uint8_t)position.forward_percent;
+        bytes[23] = (uint8_t)position.left_percent;
+        foot_write16(bytes + 24, position.forward_radius_mm);
+        foot_write16(bytes + 26, position.left_radius_mm);
+    }
+}
+
+FootProfile foot_profile_from_report(const uint8_t report[FOOT_REPORT_LEN])
+{
+    uint8_t bytes[FOOT_CONFIG_LEN] = { 0 };
+    memcpy(bytes, report + FOOT_R_CONFIG, FOOT_CONFIG_LEGACY_LEN);
+    if (report[FOOT_R_CAPABILITIES] & FOOT_CAP_SENSOR_SHAPE) {
+        memcpy(bytes + FOOT_CONFIG_LEGACY_LEN, report + FOOT_R_CONFIG_EXT,
+               FOOT_CONFIG_LEN - FOOT_CONFIG_LEGACY_LEN);
+    }
+    return foot_profile_decode(bytes);
+}
+
+void foot_profile_to_report(const FootProfile *profile, uint8_t report[FOOT_REPORT_LEN])
+{
+    uint8_t bytes[FOOT_CONFIG_LEN];
+    foot_profile_encode(profile, bytes);
+    memcpy(report + FOOT_R_CONFIG, bytes, FOOT_CONFIG_LEGACY_LEN);
+    memcpy(report + FOOT_R_CONFIG_EXT, bytes + FOOT_CONFIG_LEGACY_LEN, FOOT_CONFIG_LEN - FOOT_CONFIG_LEGACY_LEN);
 }

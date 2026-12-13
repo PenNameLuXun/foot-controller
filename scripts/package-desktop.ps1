@@ -16,7 +16,7 @@ try {
     & (Join-Path $PSScriptRoot 'build-desktop.ps1') -QtRoot $QtRoot -Generator $Generator -OutputDirectory $folder
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-    $required = @('foot-controller.exe', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll',
+    $required = @('foot-controller.exe', 'foot-device-listener.exe', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll',
                   'platforms/qwindows.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
     foreach ($file in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $folder $file) -PathType Leaf)) {
@@ -33,8 +33,11 @@ try {
     Move-Item -LiteralPath $temporaryArchive -Destination $archive -Force
     $exe = Join-Path $distribution 'foot-controller.exe'
     Copy-Item -LiteralPath (Join-Path $folder 'foot-controller.exe') -Destination $exe -Force
+    $listener = Join-Path $distribution 'foot-device-listener.exe'
+    Copy-Item -LiteralPath (Join-Path $folder 'foot-device-listener.exe') -Destination $listener -Force
     Write-Output $archive
     Write-Output $exe
+    Write-Output $listener
 } finally {
     $stagePath = (Resolve-Path -LiteralPath $stage).Path
     $distributionPrefix = $distribution + [IO.Path]::DirectorySeparatorChar

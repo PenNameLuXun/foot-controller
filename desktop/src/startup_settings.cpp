@@ -1,15 +1,32 @@
 #include "startup_settings.h"
+#include "device_startup_windows.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QSettings>
 
 namespace {
-const auto entry = QStringLiteral("STM32 Foot Controller");
+const auto entry = QString::fromWCharArray(FOOT_DEVICE_RUN_VALUE);
+const auto legacyEntry = QStringLiteral("STM32 Foot Controller");
 
 QString command(const QString &executable)
 {
-    return QStringLiteral("\"%1\" --start-in-tray").arg(QDir::toNativeSeparators(executable));
+    return QStringLiteral("\"%1\"").arg(QDir::toNativeSeparators(startup::listenerPath(executable)));
 }
+}
+
+QString startup::listenerPath(const QString &executable)
+{
+    return QFileInfo(executable).dir().filePath(QString::fromWCharArray(FOOT_DEVICE_LISTENER_NAME));
+}
+
+bool startup::removeLegacyLogin(QSettings &settings)
+{
+    if (settings.value(legacyEntry).toString().endsWith(QStringLiteral("\" --start-in-tray"), Qt::CaseInsensitive)) {
+        settings.remove(legacyEntry);
+        settings.sync();
+    }
+    return settings.status() == QSettings::NoError;
 }
 
 startup::State startup::state(QSettings &settings, const QString &executable)

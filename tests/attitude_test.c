@@ -164,6 +164,53 @@ static void transient_acceleration(void)
     CHECK(reading.status == ATTITUDE_INVALID && reading.fault == ATTITUDE_FAULT_GYRO_SATURATION);
 }
 
+static void sensor_position_compensation(void)
+{
+    Attitude center, edge, uncorrected;
+    CHECK(attitude_init(&center, defaults));
+    CHECK(attitude_init(&edge, defaults));
+    CHECK(attitude_init(&uncorrected, defaults));
+    attitude_set_sensor_offset(&edge, 0.20f, 0.0f);
+    uint32_t center_tick = 0, edge_tick = 0, uncorrected_tick = 0;
+    const int16_t stopped[] = { 0, 0, 0 };
+    const uint32_t calibration = FOOT_CALIBRATION_MS / period_ms + 1;
+    CHECK(feed(&center, level, stopped, &center_tick, calibration).status == ATTITUDE_READY);
+    CHECK(feed(&edge, level, stopped, &edge_tick, calibration).status == ATTITUDE_READY);
+    CHECK(feed(&uncorrected, level, stopped, &uncorrected_tick, calibration).status == ATTITUDE_READY);
+    const AttitudeReading center_static = feed(&center, tilted, stopped, &center_tick, 350);
+    const AttitudeReading edge_static = feed(&edge, tilted, stopped, &edge_tick, 350);
+    CHECK(fabsf(center_static.pitch - edge_static.pitch) < 0.02f);
+    (void)feed(&edge, level, stopped, &edge_tick, 350);
+
+    /* Yaw leaves a level board flat but produces both acceleration terms off center. */
+    const float radians_per_degree = 0.0174532925f;
+    const float angular_accel = 300.0f * radians_per_degree;
+    AttitudeReading corrected = { 0 }, raw = { 0 };
+    for (unsigned sample = 1; sample <= 60; ++sample) {
+        const float yaw = 300.0f * (sample * period_ms * 0.001f);
+        const float omega = yaw * radians_per_degree;
+        const int16_t gyro[] = { 0, 0, (int16_t)lroundf(yaw * FOOT_MPU_GYRO_LSB_PER_DPS) };
+        const int16_t off_center[] = {
+            (int16_t)lroundf(-omega * omega * 0.20f / 9.80665f * FOOT_MPU_ACCEL_LSB_PER_G),
+            (int16_t)lroundf(angular_accel * 0.20f / 9.80665f * FOOT_MPU_ACCEL_LSB_PER_G),
+            16384,
+        };
+        corrected = feed(&edge, off_center, gyro, &edge_tick, 1);
+        raw = feed(&uncorrected, off_center, gyro, &uncorrected_tick, 1);
+        CHECK(corrected.status == ATTITUDE_READY && raw.status == ATTITUDE_READY);
+        CHECK(hypotf(corrected.pitch, corrected.roll) < 0.7f);
+    }
+    CHECK(hypotf(raw.pitch, raw.roll) > 3.0f);
+    const int16_t gyro[] = { 0, 0, (int16_t)lroundf(90.0f * FOOT_MPU_GYRO_LSB_PER_DPS) };
+    const int16_t rotating[] = { -824, 0, 16384 };
+    corrected = feed(&edge, rotating, gyro, &edge_tick, 200);
+    raw = feed(&uncorrected, rotating, gyro, &uncorrected_tick, 200);
+    CHECK(hypotf(corrected.pitch, corrected.roll) < 0.15f);
+    CHECK(hypotf(raw.pitch, raw.roll) > 2.0f);
+    attitude_set_sensor_offset(&edge, 0.0f, 0.0f);
+    CHECK(feed(&edge, level, stopped, &edge_tick, 1).status == ATTITUDE_CALIBRATING);
+}
+
 int main(void)
 {
     boot_bias_and_four_directions();
@@ -171,6 +218,7 @@ int main(void)
     mounting_orientation();
     arbitrary_neutral();
     transient_acceleration();
+    sensor_position_compensation();
     puts("Attitude tests passed.");
     return EXIT_SUCCESS;
 }

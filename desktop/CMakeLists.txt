@@ -18,8 +18,10 @@ target_include_directories(foot_profile PUBLIC ../shared ../firmware/config)
 
 qt_add_executable(foot-controller src/main.cpp src/hid_worker.cpp src/hid_worker.h
     src/key_capture.cpp src/key_capture.h src/button_icons.cpp src/button_icons.h
-    src/startup_settings.cpp src/startup_settings.h)
-qt_add_resources(foot-controller app_icon PREFIX "/icons" BASE assets FILES assets/foot-controller.png)
+    src/startup_settings.cpp src/startup_settings.h src/profile_library.cpp src/profile_library.h
+    src/preset_combo.cpp src/preset_combo.h src/sensor_position_dialog.cpp src/sensor_position_dialog.h)
+qt_add_resources(foot-controller app_icon PREFIX "/icons" BASE assets FILES
+    assets/foot-controller.png assets/chevron-down.png assets/checkbox-tick.png)
 if(WIN32)
     target_sources(foot-controller PRIVATE assets/foot-controller.rc)
     target_include_directories(foot-controller PRIVATE assets)
@@ -37,6 +39,17 @@ endif()
 install(TARGETS foot-controller RUNTIME DESTINATION ".")
 install(FILES PORTABLE-README.txt DESTINATION "." RENAME "README.txt")
 install(FILES "${HIDAPI_ROOT}/LICENSE-bsd.txt" DESTINATION "licenses" RENAME "HIDAPI-BSD.txt")
+
+if(WIN32)
+    add_executable(foot-device-listener WIN32 src/device_listener.c)
+    target_compile_features(foot-device-listener PRIVATE c_std_11)
+    target_include_directories(foot-device-listener PRIVATE ../shared)
+    target_link_libraries(foot-device-listener PRIVATE hidapi::hidapi hid advapi32 user32)
+    if(MINGW)
+        target_link_options(foot-device-listener PRIVATE -municode)
+    endif()
+    install(TARGETS foot-device-listener RUNTIME DESTINATION ".")
+endif()
 
 add_executable(foot-hid-check src/hid_check.c)
 target_compile_features(foot-hid-check PRIVATE c_std_11)
@@ -60,5 +73,15 @@ if(BUILD_TESTING)
     target_link_libraries(startup_tests PRIVATE Qt6::Core)
     add_test(NAME startup_settings COMMAND startup_tests)
     set_tests_properties(startup_settings PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    add_executable(profile_library_tests tests/profile_library_test.cpp src/profile_library.cpp)
+    target_include_directories(profile_library_tests PRIVATE src)
+    target_compile_features(profile_library_tests PRIVATE cxx_std_17)
+    target_link_libraries(profile_library_tests PRIVATE Qt6::Core foot_profile)
+    if(MSVC)
+        target_compile_options(profile_library_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME profile_library COMMAND profile_library_tests)
+    set_tests_properties(profile_library PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 endif()

@@ -79,6 +79,17 @@ void attitude_restart(Attitude *attitude)
 {
     attitude->estimating = false;
     attitude->stationary_samples = 0;
+    attitude->have_previous_gyro = false;
+}
+
+void attitude_set_sensor_offset(Attitude *attitude, float forward_m, float left_m)
+{
+    if (attitude->sensor_offset_m[0] == forward_m && attitude->sensor_offset_m[1] == left_m) {
+        return;
+    }
+    attitude->sensor_offset_m[0] = forward_m;
+    attitude->sensor_offset_m[1] = left_m;
+    attitude_restart(attitude);
 }
 
 void attitude_request_level(Attitude *attitude)
@@ -178,12 +189,46 @@ static void calibrate(Attitude *attitude, const float accel[3], const float gyro
     attitude->estimating = true;
 }
 
-static void filter(Attitude *attitude, float accel[3], float gyro[3], float dt,
+static bool correct_sensor_offset(Attitude *attitude, float accel[3], const float gyro[3], float dt)
+{
+    const float *offset = attitude->sensor_offset_m;
+    if (offset[0] == 0.0f && offset[1] == 0.0f) {
+        return true;
+    }
+    if (!attitude->have_previous_gyro) {
+        memcpy(attitude->previous_gyro_rad, gyro, sizeof(attitude->previous_gyro_rad));
+        memset(attitude->angular_accel, 0, sizeof(attitude->angular_accel));
+        attitude->have_previous_gyro = true;
+        return false;
+    }
+    if (dt <= 0.0f) {
+        return false;
+    }
+    const float gain = dt / (FOOT_POSITION_ACCEL_FILTER_SEC + dt);
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        const float derivative = (gyro[axis] - attitude->previous_gyro_rad[axis]) / dt;
+        attitude->angular_accel[axis] += gain * (derivative - attitude->angular_accel[axis]);
+        attitude->previous_gyro_rad[axis] = gyro[axis];
+    }
+    float tangential[3], omega_cross_r[3], centripetal[3], correction_g[3];
+    cross(attitude->angular_accel, offset, tangential);
+    cross(gyro, offset, omega_cross_r);
+    cross(gyro, omega_cross_r, centripetal);
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        correction_g[axis] = (tangential[axis] + centripetal[axis]) / 9.80665f;
+    }
+    if (norm_squared(correction_g) > FOOT_POSITION_MAX_CORRECTION_G * FOOT_POSITION_MAX_CORRECTION_G) {
+        return false;
+    }
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        accel[axis] -= correction_g[axis];
+    }
+    return true;
+}
+
+static void filter(Attitude *attitude, float accel[3], const float gyro[3], float dt,
                    bool use_accel)
 {
-    for (unsigned axis = 0; axis < 3; ++axis) {
-        gyro[axis] = (gyro[axis] - attitude->gyro_bias[axis]) / degrees_per_radian;
-    }
     const float *g = attitude->gravity;
     /* The gravity reference rotates opposite to the sensor's angular velocity. */
     float prediction[3] = {
@@ -243,14 +288,20 @@ AttitudeReading attitude_update(Attitude *attitude, const int16_t accel_counts[3
     }
 
     if (attitude->estimating) {
-        bool use_accel = magnitude >= FOOT_ATTITUDE_MIN_NORM_G &&
-                         magnitude <= FOOT_ATTITUDE_MAX_NORM_G;
+        const float dt = dt_ms * 0.001f;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            gyro[axis] = (gyro[axis] - attitude->gyro_bias[axis]) / degrees_per_radian;
+        }
+        const bool trustworthy = correct_sensor_offset(attitude, accel, gyro, dt);
+        const float corrected_norm = norm_squared(accel);
+        bool use_accel = trustworthy && corrected_norm >= FOOT_ATTITUDE_MIN_NORM_G * FOOT_ATTITUDE_MIN_NORM_G &&
+                         corrected_norm <= FOOT_ATTITUDE_MAX_NORM_G * FOOT_ATTITUDE_MAX_NORM_G;
         if (use_accel) {
             attitude->last_gravity_ms = now_ms;
         } else if (now_ms - attitude->last_gravity_ms > FOOT_ATTITUDE_GYRO_ONLY_MS) {
             return invalidate(attitude, ATTITUDE_FAULT_ACCEL_TIMEOUT);
         }
-        filter(attitude, accel, gyro, dt_ms * 0.001f, use_accel);
+        filter(attitude, accel, gyro, dt, use_accel);
     } else {
         calibrate(attitude, accel, gyro, magnitude, now_ms);
         if (!attitude->estimating) {

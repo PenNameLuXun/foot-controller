@@ -18,7 +18,7 @@ public slots:
     void submit(int command, const QByteArray &config, int flags);
 
 signals:
-    void linkChanged(const QString &serial);
+    void linkChanged(bool connected, const QString &serial);
     void reportReceived(const QByteArray &report);
     void completed(int command, int result);
 

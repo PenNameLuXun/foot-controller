@@ -26,7 +26,7 @@ void HidWorker::closeDevice()
     if (device_) {
         hid_close(device_);
         device_ = nullptr;
-        emit linkChanged({});
+        emit linkChanged(false, {});
     }
     if (pending_) {
         int command = pending_;
@@ -49,14 +49,19 @@ bool HidWorker::reconnect()
         }
         device_ = hid_open_path(info->path);
         if (device_) {
-            serial = info->serial_number ? QString::fromWCharArray(info->serial_number)
-                                         : QStringLiteral("STM32 Foot Controller");
+            if (info->serial_number) serial = QString::fromWCharArray(info->serial_number);
+            if (serial.isEmpty()) {
+                wchar_t value[128]{};
+                if (hid_get_serial_number_string(device_, value, sizeof(value) / sizeof(value[0])) == 0) {
+                    serial = QString::fromWCharArray(value);
+                }
+            }
             break;
         }
     }
     hid_free_enumeration(devices);
     if (device_) {
-        emit linkChanged(serial);
+        emit linkChanged(true, serial);
     }
     return device_ != nullptr;
 }
@@ -104,7 +109,10 @@ void HidWorker::submit(int command, const QByteArray &config, int flags)
     report[FOOT_R_SEQUENCE] = static_cast<unsigned char>(sequence_);
     report[FOOT_R_FLAGS] = static_cast<unsigned char>(flags);
     if (config.size() == FOOT_CONFIG_LEN) {
-        std::copy(config.begin(), config.end(), report.begin() + FOOT_R_CONFIG);
+        report[FOOT_R_CAPABILITIES] = FOOT_CAP_SENSOR_SHAPE;
+        const auto extension = config.cbegin() + FOOT_CONFIG_LEGACY_LEN;
+        std::copy(config.cbegin(), extension, report.begin() + FOOT_R_CONFIG);
+        std::copy(extension, config.cend(), report.begin() + FOOT_R_CONFIG_EXT);
     }
     if (hid_send_feature_report(device_, report.data(), report.size()) != FOOT_REPORT_LEN) {
         emit completed(command, -1);

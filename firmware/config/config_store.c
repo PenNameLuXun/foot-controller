@@ -7,12 +7,15 @@ enum {
     PAGE_BYTES = 1024,
     PAYLOAD_OFFSET = 8,
     ZERO_OFFSET = PAYLOAD_OFFSET + FOOT_CONFIG_LEN,
-    CRC_OFFSET = 36,
-    COMMIT_OFFSET = 40,
+    LEGACY_ZERO_OFFSET = PAYLOAD_OFFSET + FOOT_CONFIG_LEGACY_LEN,
+    LEGACY_CRC_OFFSET = 36,
+    CRC_OFFSET = 44,
+    COMMIT_OFFSET = CRC_OFFSET + 4,
     COMMIT = 0x243c,
 };
 
 static const uint32_t magic = 0x46434631;
+static const uint32_t shape_magic = 0x46434632;
 extern uint8_t __config_start[];
 
 static const uint8_t *page(unsigned index)
@@ -35,14 +38,20 @@ static uint32_t crc32(const uint8_t *data, unsigned size)
 
 static bool decode(const uint8_t *record, FootConfiguration *config)
 {
-    if (foot_read32(record) != magic || foot_read16(record + COMMIT_OFFSET) != COMMIT ||
-        foot_read32(record + CRC_OFFSET) != crc32(record, CRC_OFFSET)) {
+    const uint32_t format = foot_read32(record);
+    const bool legacy = format == magic;
+    const unsigned crc_offset = legacy ? LEGACY_CRC_OFFSET : CRC_OFFSET;
+    if ((!legacy && format != shape_magic) || foot_read16(record + crc_offset + 4) != COMMIT ||
+        foot_read32(record + crc_offset) != crc32(record, crc_offset)) {
         return false;
     }
-    config->profile = foot_profile_decode(record + PAYLOAD_OFFSET);
+    const unsigned zero_offset = legacy ? LEGACY_ZERO_OFFSET : ZERO_OFFSET;
+    uint8_t bytes[FOOT_CONFIG_LEN] = { 0 };
+    memcpy(bytes, record + PAYLOAD_OFFSET, zero_offset - PAYLOAD_OFFSET);
+    config->profile = foot_profile_decode(bytes);
     int64_t norm = 0;
     for (unsigned i = 0; i < 3; ++i) {
-        int16_t axis = (int16_t)foot_read16(record + ZERO_OFFSET + 2 * i);
+        int16_t axis = (int16_t)foot_read16(record + zero_offset + 2 * i);
         config->zero[i] = axis;
         norm += (int32_t)axis * axis;
     }
@@ -89,7 +98,7 @@ bool foot_config_save(const FootConfiguration *config)
         return true;
     }
     uint8_t record[COMMIT_OFFSET + 2] = { 0 };
-    foot_write32(record, magic);
+    foot_write32(record, shape_magic);
     foot_write32(record + 4, current < 0 ? 1 : foot_read32(page((unsigned)current) + 4) + 1);
     foot_profile_encode(&config->profile, record + PAYLOAD_OFFSET);
     for (unsigned i = 0; i < 3; ++i) {

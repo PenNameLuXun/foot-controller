@@ -87,6 +87,17 @@ QPixmap drawIcon(UiIcon icon, QColor color, int size)
         p.drawArc(QRectF(4, 4, 16, 16), 120 * 16, 300 * 16);
         line({ {12, 3}, {12, 12} });
         break;
+    case UiIcon::Add:
+        line({ {5, 12}, {19, 12} });
+        line({ {12, 5}, {12, 19} });
+        break;
+    case UiIcon::Delete:
+        line({ {4, 6}, {20, 6} });
+        line({ {9, 6}, {9, 3}, {15, 3}, {15, 6} });
+        line({ {6, 6}, {7, 20}, {17, 20}, {18, 6} });
+        line({ {10, 10}, {10, 16} });
+        line({ {14, 10}, {14, 16} });
+        break;
     }
     return pixels;
 }
@@ -99,6 +110,7 @@ QIcon uiIcon(UiIcon icon)
     for (int size : { 18, 36, 54 }) {
         result.addPixmap(drawIcon(icon, normal, size));
         result.addPixmap(drawIcon(icon, QColor("#6b8992"), size), QIcon::Disabled);
+        if (icon == UiIcon::Delete) result.addPixmap(drawIcon(icon, QColor("#ffe0e2"), size), QIcon::Active);
     }
     return result;
 }

@@ -53,11 +53,16 @@ typedef struct {
     float accel_sum[3];
     float gyro_sum[3];
     float gyro_bias[3];
+    bool have_previous_gyro;
+    float sensor_offset_m[3];
+    float previous_gyro_rad[3];
+    float angular_accel[3];
     float reference[3][3];
 } Attitude;
 
 bool attitude_init(Attitude *attitude, AttitudeConfig config);
 void attitude_restart(Attitude *attitude);
+void attitude_set_sensor_offset(Attitude *attitude, float forward_m, float left_m);
 void attitude_request_level(Attitude *attitude);
 void attitude_request_neutral(Attitude *attitude);
 void attitude_restore_reference(Attitude *attitude, const int16_t zero[3]);
